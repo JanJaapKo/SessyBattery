@@ -70,3 +70,30 @@ Example:
 5. Go to "Hardware" page and add new item with type "SessyBattery"
 
 The default configuration works, but can be altered when desired.
+
+## Development
+
+Install the test dependencies and run the unit tests from the repository root:
+
+```
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+GitHub Actions runs the tests and checks Python syntax on branch pushes and pull
+requests to `main`; merging a pull request also triggers a run on `main`.
+`plugin_test.py` is the pytest unit test module.
+
+## Versioning and releases
+
+Releases use [Semantic Versioning](https://semver.org/) and
+[Conventional Commits](https://www.conventionalcommits.org/). Use commit
+messages such as `fix: handle battery timeout` for a patch release,
+`feat: expose battery temperature` for a minor release, and add `!` or a
+`BREAKING CHANGE:` footer for a major release.
+
+After changes are pushed to `main`, release-please opens or updates a release
+pull request when the commits require a version bump. Merging that pull request
+creates the version tag and GitHub release. The version is tracked in `VERSION`
+and automatically synchronized with the Domoticz metadata in `plugin.py`.
+Repository settings must allow GitHub Actions to create pull requests.
