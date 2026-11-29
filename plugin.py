@@ -139,7 +139,7 @@ class SessyBatteryPlugin:
     batErrorWarning = 25
     # 26: sensor type 'switch', 
     batStrategyOverridden = 26
-    # 27: sensor type 'Electric (Instant+Counter)', 'P1 energy'
+    # 27: sensor type 'P1 smart meter', 'Energy counters'
     p1EnergyUnit = 27
     # 28: sensor type 'Usage (Electric)', 'P1 total power'
     p1PowerTotalUnit = 28
@@ -663,7 +663,7 @@ class SessyBatteryPlugin:
         if deviceId not in Devices or (self.p1TarifUnit not in Devices[deviceId].Units):
             Domoticz.Unit(Name=deviceId + ' - Tariff indicator', Unit=self.p1TarifUnit, TypeName="General", Subtype=19, Used=0, DeviceID=deviceId).Create()
         if deviceId not in Devices or (self.p1EnergyUnit not in Devices[deviceId].Units):
-            Domoticz.Unit(Name=deviceId + ' - Energy counters', Unit=self.p1EnergyUnit, Type=243, Subtype=29, Used=1, DeviceID=deviceId).Create()
+            Domoticz.Unit(Name=deviceId + ' - Energy counters', Unit=self.p1EnergyUnit, Type=250, Subtype=1, Used=1, DeviceID=deviceId).Create()
         if deviceId not in Devices or (self.p1PowerTotalUnit not in Devices[deviceId].Units):
             Domoticz.Unit(Name=deviceId + ' - Total power', Unit=self.p1PowerTotalUnit, TypeName="Usage", Subtype=1, Used=0, DeviceID=deviceId).Create()
         if deviceId not in Devices or (self.p1PowerConsumedUnit not in Devices[deviceId].Units):
