@@ -280,6 +280,15 @@ class SessyBatteryPlugin:
                 logging.error(f"Failed to encrypt/store password for '{config.get('name')}': {e}")
         return pwd
 
+    def _get_p1_data(self):
+        try:
+            return self.p1unit.getDetails()
+        except (exceptions.RequestError, requests.exceptions.RequestException) as error:
+            message = f"P1 meter '{self.p1unit.name}' is unavailable: {error}"
+            Domoticz.Error(message)
+            logging.error(message)
+            return None
+
     def onStart(self):
         self.log_filename = "sessy_"+Parameters["Name"]+".log"
         Domoticz.Log('Plugin starting new version')
@@ -336,11 +345,12 @@ class SessyBatteryPlugin:
         # create the p1 meter first
         self.createP1Units("Sessy P1")
         self.p1unit = SessyP1(config_map["p1meter"][0])
-        p1data = self.p1unit.getDetails()
-        logging.debug("P1 meter details: " + str(p1data))
-        Domoticz.Log("connected to P1 meter '" + self.p1unit.name + "', status is '"+ p1data["status"] + "'")
-        logging.debug("connected to P1 meter '" + self.p1unit.name + "', status is '"+ p1data["status"] + "'")
-        self.updateP1Units("Sessy P1", p1data)
+        p1data = self._get_p1_data()
+        if p1data is not None:
+            logging.debug("P1 meter details: " + str(p1data))
+            Domoticz.Log("connected to P1 meter '" + self.p1unit.name + "', status is '"+ p1data["status"] + "'")
+            logging.debug("connected to P1 meter '" + self.p1unit.name + "', status is '"+ p1data["status"] + "'")
+            self.updateP1Units("Sessy P1", p1data)
 
         # create battery units
         self.num_batteries = len(config_map["batteries"])
@@ -434,9 +444,10 @@ class SessyBatteryPlugin:
             self.p1Counter = self.p1Counter - 1
             if self.p1Counter <= 0:
                 self.p1Counter = P1_FACTOR
-                p1data = self.p1unit.getDetails()
-                logging.debug("P1 meter details: " + str(p1data))
-                self.updateP1Units("Sessy P1", p1data)
+                p1data = self._get_p1_data()
+                if p1data is not None:
+                    logging.debug("P1 meter details: " + str(p1data))
+                    self.updateP1Units("Sessy P1", p1data)
 
         logging.debug("Polling unit in " + str(self.runCounter) + " heartbeats.")
 

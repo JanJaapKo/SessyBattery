@@ -1,5 +1,8 @@
 """Unit tests for the Sessy Battery plugin."""
 
+import json
+import os
+
 import capture_sessy_api
 import plugin
 import pytest
@@ -74,3 +77,84 @@ def test_capture_logs_http_response_without_credentials():
     assert '"power": 123' in log_output.getvalue()
     assert "test-user" not in log_output.getvalue()
     assert "test-password" not in log_output.getvalue()
+
+
+def test_unreachable_p1_does_not_abort_plugin_start(monkeypatch, tmp_path):
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "p1meter": [
+                    {"name": "P1", "ip": "192.0.2.1", "user": "user", "pwd": "pwd"}
+                ],
+                "batteries": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    errors = []
+    monkeypatch.setattr(
+        plugin,
+        "Parameters",
+        {
+            "Name": "Test",
+            "Mode1": "200",
+            "Mode2": "6",
+            "Mode3": "2200",
+            "Mode4": "Normal",
+            "Version": "test",
+            "HomeFolder": str(tmp_path) + os.sep,
+        },
+    )
+    monkeypatch.setattr(plugin.logging, "basicConfig", lambda **kwargs: None)
+    monkeypatch.setattr(plugin.Domoticz, "Error", errors.append)
+    monkeypatch.setattr(plugin.SessyBatteryPlugin, "_init_encryption", lambda self: None)
+    monkeypatch.setattr(
+        plugin.SessyBatteryPlugin,
+        "_get_password_from_config",
+        lambda self, config: config["pwd"],
+    )
+    for method in ("createP1Units", "createSystemUnits", "updateSystemUnits", "updatePowerStrategy"):
+        monkeypatch.setattr(plugin.SessyBatteryPlugin, method, lambda *args: None)
+
+    class UnreachableP1:
+        name = "P1 meter"
+
+        def __init__(self, config):
+            pass
+
+        def getDetails(self):
+            raise plugin.requests.exceptions.ConnectTimeout("connection timed out")
+
+    monkeypatch.setattr(plugin, "SessyP1", UnreachableP1)
+
+    instance = plugin.SessyBatteryPlugin()
+    instance.onStart()
+
+    assert instance.enabled
+    assert errors == ["P1 meter 'P1 meter' is unavailable: connection timed out"]
+
+
+def test_unreachable_p1_does_not_abort_heartbeat(monkeypatch):
+    errors = []
+    monkeypatch.setattr(plugin, "Parameters", {"Mode2": "1"})
+    monkeypatch.setattr(plugin.Domoticz, "Error", errors.append)
+
+    class UnreachableP1:
+        name = "P1 meter"
+
+        def getDetails(self):
+            raise plugin.requests.exceptions.ConnectTimeout("connection timed out")
+
+    instance = plugin.SessyBatteryPlugin()
+    instance.enabled = True
+    instance.runCounter = 1
+    instance.p1Counter = 1
+    instance.devices_dict = {}
+    instance.p1unit = UnreachableP1()
+    instance.updateSystemUnits = lambda *args: None
+    instance.updatePowerStrategy = lambda *args: None
+
+    instance.onHeartbeat()
+
+    assert errors == ["P1 meter 'P1 meter' is unavailable: connection timed out"]

@@ -71,6 +71,11 @@ Example:
 
 The default configuration works, but can be altered when desired.
 
+If the P1 meter times out during startup, the plugin logs the connection error
+and continues initializing the batteries. It retries the P1 meter on a later
+poll; verify that the IP in `config.json` is correct and reachable from the
+Domoticz host.
+
 ## Development
 
 Install the test dependencies and run the unit tests from the repository root:
