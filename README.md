@@ -84,6 +84,26 @@ GitHub Actions runs the tests and checks Python syntax on branch pushes and pull
 requests to `main`; merging a pull request also triggers a run on `main`.
 `plugin_test.py` is the pytest unit test module.
 
+### Capturing Sessy API test data
+
+Run the manual capture script from the repository root:
+
+```
+python capture_sessy_api.py
+```
+
+It reads `config.json`, prompts securely for any missing device passwords, and
+uses the plugin's Sessy classes and GET methods to capture P1 details and battery
+power, energy, strategy, and dynamic-schedule responses. Like the manual
+[GoodWeSEMS telemetry test script](https://github.com/JanJaapKo/domoticz-GoodWeSEMS/blob/master/telemetry_manual_test.py),
+it wraps the plugin's `requests.get` call to log each HTTP response body and
+status to `sessy manual test.log`. The log contains endpoint paths, not
+credential-bearing URLs. You can choose another log path with `--output`.
+
+The log can contain device identifiers and household measurements; review it
+before sharing. The script only makes GET requests and does not call the
+plugin's POST control endpoints.
+
 ## Versioning and releases
 
 Releases use [Semantic Versioning](https://semver.org/) and
