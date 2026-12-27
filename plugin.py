@@ -324,7 +324,13 @@ class SessyBatteryPlugin:
                 Domoticz.Error("JSON error in config file. Error: '" + str(theError.msg) + "' at position: line " + str(theError.lineno) + " column "+ str(theError.colno))
                 logging.error("JSON error in config file. Error: '" + str(theError.msg) + "' at position: line " + str(theError.lineno) + " column "+ str(theError.colno))
                 return
-        logging.debug("config map = "+ str(config_map))
+        battery_names = [battery.get("name", "unnamed") for battery in config_map.get("batteries", [])]
+        p1_names = [meter.get("name", "unnamed") for meter in config_map.get("p1meter", [])]
+        logging.debug(
+            "config loaded: P1 entries=%s, battery entries=%s",
+            p1_names,
+            battery_names,
+        )
 
         # Initialize encryption and migrate plaintext passwords into Domoticz configuration
         self._init_encryption()
@@ -355,19 +361,27 @@ class SessyBatteryPlugin:
                 # Try to create and contact the device
                 device = SessyBattery(battery)
                 # Try a simple status call to check if reachable
-                device.getPowerStatus()
+                data = device.getPowerStatus()
+                logging.debug("initial data query power status '" + battery["name"] + "': " + str(data))
+                energy = device.getEnergyStatus()
+                strategy = device.getPowerStrategy()
                 self.devices_dict[battery["name"]] = device
                 found_devices.append(battery["name"])
                 self.createBatteryUnits(battery["name"])
-                data = self.devices_dict[battery["name"]].getPowerStatus()
-                logging.debug("initial data query power status '" + battery["name"] + "': " + str(data))
-                energy = self.devices_dict[battery["name"]].getEnergyStatus()
                 self.updateBatteryUnits(battery["name"], data, energy)
                 logging.debug("initial data query energy status '" + battery["name"] + "': " + str(energy))
-                self.updatePowerStrategy(battery["name"], self.devices_dict[battery["name"]].getPowerStrategy())
+                self.updatePowerStrategy(battery["name"], strategy)
+            except exceptions.RequestError as e:
+                message = f"Battery '{battery['name']}' unavailable at {battery.get('ip', 'unknown IP')}: {e}"
+                logging.warning(message)
+                Domoticz.Error(message)
             except Exception as e:
-                logging.warning(f"Device '{battery['name']}' not found or unreachable: {e}")
-                Domoticz.Log(f"Device '{battery['name']}' not found or unreachable: {e}")
+                message = (
+                    f"Battery '{battery['name']}' failed during startup at "
+                    f"{battery.get('ip', 'unknown IP')}: {type(e).__name__}: {e}"
+                )
+                logging.exception(message)
+                Domoticz.Error(message)
 
         expected = len(config_map["batteries"])
         found = len(found_devices)
@@ -376,7 +390,15 @@ class SessyBatteryPlugin:
         
         #create system units
         self.createSystemUnits(self.system_name)
-        self.updateSystemUnits(self.system_name, len(config_map["batteries"]))
+        self.updateSystemUnits(self.system_name, len(self.devices_dict))
+        if not self.devices_dict:
+            Domoticz.Error(
+                f"No batteries were discovered from {expected} configured entry/entries; "
+                "the plugin will remain disabled."
+            )
+            logging.error("No batteries were discovered; startup will not enable heartbeat polling")
+            self.enabled = False
+            return
         self.updatePowerStrategy(self.system_name, "")
         self.enabled = True # onStart executed succesfull, enable heartbeats
         return
@@ -394,8 +416,7 @@ class SessyBatteryPlugin:
                 for i in range(1, 4):
                     try:
                         powerData = self.devices_dict[battery].getPowerStatus()
-                        if powerData['status'] == 'ok':
-                            break
+                        break
                     except exceptions.RequestError as e:
                         Domoticz.Error(f"an error occured while reading data from {battery}: {e}")
                         logging.error(f"an error occured while reading data from {battery}: {e}")
@@ -410,8 +431,7 @@ class SessyBatteryPlugin:
                 for i in range(1, 4):
                     try:
                         energyData = self.devices_dict[battery].getEnergyStatus()
-                        if energyData['status'] == 'ok':
-                            break
+                        break
                     except exceptions.RequestError as e:
                         Domoticz.Error(f"an error occured while reading data from {battery}: {e}")
                         logging.error(f"an error occured while reading data from {battery}: {e}")
@@ -529,8 +549,16 @@ class SessyBatteryPlugin:
 
     def updatePowerStrategy(self, deviceId, data):
         if deviceId == self.system_name:
-            powerStrat = self.powerStrat // len(self.devices_dict)
-            remainder = self.powerStrat % len(self.devices_dict)
+            num_devices = len(self.devices_dict)
+            if num_devices == 0:
+                message = "Cannot calculate system power strategy: no batteries are connected"
+                logging.error(message)
+                Domoticz.Error(message)
+                self.powerStrat = 0
+                UpdateDevice(deviceId, self.batStrategyUnit, 70, str(70))
+                return
+            powerStrat = self.powerStrat // num_devices
+            remainder = self.powerStrat % num_devices
             # TODO need a proper fix to find if all devices have the same mode
             logging.debug("input: self.powerStrat = "+str(self.powerStrat) + " num devs: "+str(len(self.devices_dict))+" calculated strategy = "+str(powerStrat) + " and remainder "+str(remainder))
             if remainder == 0:
@@ -627,7 +655,11 @@ class SessyBatteryPlugin:
     def updateSystemUnits(self, deviceId, numBatteries):
         logging.debug("Updating units for: '" + deviceId +"'")
         # overall SoC %
-        perc = round(self.systemPercent / numBatteries, 1)
+        if numBatteries <= 0:
+            logging.error("Cannot calculate system units: no batteries are connected")
+            perc = 0
+        else:
+            perc = round(self.systemPercent / numBatteries, 1)
         logging.debug(f"perc: = {perc}, self.systemPercent={self.systemPercent}, numBatteries={numBatteries}")
         UpdateDevice(deviceId, self.batPercentageUnit, perc, str(perc))
         # update P1 meter
@@ -799,27 +831,51 @@ class SessyBatteryPlugin:
 
 class SessyBase():
     def __init__(self, config):
-        logging.debug("init Sessy device: " + str(config))
+        logging.debug(
+            "init Sessy device: name=%s ip=%s",
+            config.get("name", "unnamed"),
+            config.get("ip", "unknown"),
+        )
         self.__name = config["name"]
         self.ip = config["ip"]
         self.user = config["user"]
         self.pwd = config["pwd"]
         self.base_url = 'http://'+ self.user + ':' + self.pwd + '@' + self.ip 
+        self.host_url = 'http://' + self.ip
 
     @property
     def name(self):
         return self.__name
 
     def GetDataFromDevice(self, api):
-        logging.debug("get data from: " + self.base_url + api)
-        response = requests.get(self.base_url + api, timeout=6)
+        logging.debug("get data from: " + self.host_url + api)
+        try:
+            response = requests.get(self.base_url + api, timeout=6)
+        except requests.exceptions.RequestException as e:
+            message = f"GET {self.host_url}{api} failed: {type(e).__name__}: {e}"
+            logging.error(message)
+            raise exceptions.RequestError(0, message) from e
+
         if response.status_code != 200:
-            logging.error("error during GET: status code"+str(response.status_code)+", status: "+response.json()['status']+", error: "+response.json()['error'])
-            raise exceptions.RequestError(response.status_code, response.json()['error'])
-        return response.json()
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = {}
+            error = payload.get("error") or payload.get("status") or response.reason or "unknown error"
+            message = (
+                f"GET {self.host_url}{api} returned HTTP {response.status_code}: {error}"
+            )
+            logging.error(message)
+            raise exceptions.RequestError(response.status_code, error)
+        try:
+            return response.json()
+        except ValueError as e:
+            message = f"GET {self.host_url}{api} returned invalid JSON"
+            logging.error(message)
+            raise exceptions.RequestError(response.status_code, message) from e
 
     def PostDataToDevice(self, api, json):
-        logging.debug("post data to: " + self.base_url + api)
+        logging.debug("post data to: " + self.host_url + api)
         response = requests.post(self.base_url + api, json = json)
         return response
 
