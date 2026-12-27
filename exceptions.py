@@ -3,6 +3,7 @@
 class RequestError(Exception):
     """Custom error to handle return errors from API calls"""
     def __init__(self, code, error_message):
+        self.code = code
         self.message = "Failed call to Sessy API (status code = {}, error message: '{}')".format(code, error_message)
         super().__init__(self.message)
 

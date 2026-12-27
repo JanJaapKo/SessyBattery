@@ -577,7 +577,10 @@ class SessyBatteryPlugin:
         if "sessy" in powerData:
             if "state_of_charge" in powerData["sessy"]:
                 #battery state of charge. Percentage with high number of decimals, needs to be trimmed
-                perc = round(powerData["sessy"]["state_of_charge"]*100,1)
+                state_of_charge = powerData["sessy"]["state_of_charge"]
+                if powerData.get("_api_version") != 2:
+                    state_of_charge *= 100
+                perc = round(state_of_charge,1)
                 self.systemPercent += perc
                 logging.debug(f"self.systemPercent = {self.systemPercent}, perc = {perc}" )
                 UpdateDevice(deviceId, self.batPercentageUnit, perc, str(perc))
@@ -884,9 +887,14 @@ class SessyBattery(SessyBase):
     dynamicScheduleAPI = '/api/v2/dynamic/schedule'
     #dynamicScheduleAPI = '/api/v1/energy/status'
     energyAPI = '/api/v1/energy/status'
-    powerAPI = '/api/v1/power/status'
+    powerAPIv1 = '/api/v1/power/status'
+    powerAPIv2 = '/api/v2/power/status'
     strategyAPI = '/api/v1/power/active_strategy'
     powerSetpointAPI = '/api/v1/power/setpoint'
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.power_api_version = None
 
     def getDynamicSchedule(self):
         dt_format = "%Y-%m-%d"
@@ -906,9 +914,102 @@ class SessyBattery(SessyBase):
         return data
 
     def getPowerStatus(self):
-        data = self.GetDataFromDevice(self.powerAPI)
+        if self.power_api_version is None:
+            try:
+                data = self.GetDataFromDevice(self.powerAPIv2)
+            except exceptions.RequestError as e:
+                if e.code != 404:
+                    raise
+                data = self.GetDataFromDevice(self.powerAPIv1)
+                self.power_api_version = 1
+            else:
+                self.power_api_version = 2
+        elif self.power_api_version == 2:
+            data = self.GetDataFromDevice(self.powerAPIv2)
+        else:
+            data = self.GetDataFromDevice(self.powerAPIv1)
+
+        if self.power_api_version == 2:
+            data = self._normalizePowerStatusV2(data)
         logging.debug("power status for '" + str(SessyBase.name) + "': '"+str(data))
         return data
+
+    def _normalizePowerStatusV2(self, data):
+        """Adapt the Sessy Plus status shape to the fields consumed by the plugin."""
+        if not isinstance(data, dict):
+            raise exceptions.RequestError(200, "invalid v2 power status response")
+        sessy = data.get("sessy")
+        grid = data.get("grid")
+        solar = data.get("solar")
+        if not isinstance(sessy, dict) or not isinstance(grid, dict) or not isinstance(solar, dict):
+            raise exceptions.RequestError(200, "invalid v2 power status response")
+        if "state_of_charge" not in sessy or "total_power" not in sessy:
+            raise exceptions.RequestError(200, "v2 power status is missing battery values")
+
+        operating_state = sessy.get("operating_state")
+        inverters = sessy.get("inverters")
+        phase_voltages = grid.get("phase_voltage")
+        if (
+            not isinstance(operating_state, dict)
+            or not isinstance(inverters, list)
+            or not isinstance(phase_voltages, list)
+        ):
+            raise exceptions.RequestError(200, "v2 power status is missing phase or operating-state data")
+        state_labels = (
+            ("error", "Error"),
+            ("battery_dead", "Battery dead"),
+            ("battery_recovery", "Battery recovery"),
+            ("grid_directives_active", "Grid directives active"),
+            ("empty", "Battery empty"),
+            ("full", "Battery full"),
+            ("standby", "Standby"),
+            ("initialising", "Initialising"),
+        )
+        active_states = [
+            label for key, label in state_labels
+            if operating_state.get(key)
+        ]
+        normalized_sessy = {
+            "state_of_charge": sessy["state_of_charge"],
+            "power": sessy["total_power"],
+            "system_state": active_states[0] if active_states else "Running",
+            "system_state_details": ", ".join(active_states) if active_states else "all ok",
+            "strategy_overridden": sessy.get("strategy_overridden", False),
+        }
+
+        setpoint = sessy.get("total_setpoint")
+        if setpoint is None:
+            distributed_setpoints = [
+                inverter.get("strategy_setpoint_power")
+                for inverter in inverters
+                if isinstance(inverter, dict)
+                and inverter.get("strategy_setpoint_power") is not None
+            ]
+            if distributed_setpoints:
+                setpoint = sum(distributed_setpoints)
+        if setpoint is not None:
+            normalized_sessy["power_setpoint"] = setpoint
+
+        normalized = {"_api_version": 2, "sessy": normalized_sessy}
+        inverter_currents = {}
+        for inverter in inverters:
+            if not isinstance(inverter, dict):
+                continue
+            phase = inverter.get("phase")
+            current = inverter.get("current")
+            if phase in (1, 2, 3) and current is not None:
+                inverter_currents[phase] = inverter_currents.get(phase, 0) + current
+
+        for phase in (1, 2, 3):
+            phase_data = {}
+            index = phase - 1
+            if isinstance(phase_voltages, list) and index < len(phase_voltages):
+                phase_data["voltage_rms"] = phase_voltages[index]
+            if phase in inverter_currents:
+                phase_data["current_rms"] = inverter_currents[phase]
+            if phase_data:
+                normalized[f"renewable_energy_phase{phase}"] = phase_data
+        return normalized
 
     def setPowerSetpoint(self, setpoint):
         body = {"setpoint":setpoint}

@@ -1,6 +1,14 @@
 # Sessy Battery - Domoticz Python plugin
 Domoticz plugin for Sessy batteries
 
+The plugin supports both legacy Sessy batteries and Sessy Plus. It probes
+`/api/v2/power/status` first and falls back to
+`/api/v1/power/status` when the v2 route is not available. Sessy Plus status
+values are mapped to the existing battery and phase sensors; its state of
+charge is already a percentage, unlike the fractional value returned by v1.
+The supplied API specification keeps energy status, active strategy, and power
+setpoint operations on v1 routes, which the plugin continues to use.
+
 Preliminary version, breaking changes to be expected!<br>
 reads state and percentage of batteries<br><br>
 planned developments:
