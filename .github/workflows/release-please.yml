@@ -16,3 +16,18 @@ jobs:
       - uses: googleapis/release-please-action@v4
         with:
           config-file: release-please-config.json
+      - name: Enable auto-merge for Release Please PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          release_prs=$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state open \
+            --label "autorelease: pending" \
+            --json url \
+            --jq '.[].url')
+          while IFS= read -r pr_url; do
+            [ -n "$pr_url" ] || continue
+            gh pr merge "$pr_url" --auto --merge
+          done <<< "$release_prs"
