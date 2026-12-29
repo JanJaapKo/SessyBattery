@@ -1,9 +1,22 @@
 # Design: Sessy API v2 support
 
+## Pull this branch
+
+To check out the branch from the repository directory:
+
+```bash
+git fetch origin
+git switch --track origin/janjaapko-sessy-plus-api-v2
+```
+
+If you already have the local branch checked out and want its latest changes,
+run `git pull origin janjaapko-sessy-plus-api-v2`.
+
 ## Status
 
-**Proposal for review only.** This page describes an integration design; it does
-not implement or authorize changes to the plugin.
+**Implemented, with grid and solar measurements deferred.** The plugin probes
+the v2 power-status endpoint and normalizes battery values and operating state
+into its existing update path. Grid and solar structures are not mapped.
 
 ## Goal and compatibility requirement
 
@@ -93,19 +106,19 @@ produce the existing internal fields only where the meanings match.
 | Battery state of charge | `sessy.state_of_charge`; divide percent by 100 if the common update contract remains a fraction. |
 | Battery charge/discharge power | `sessy.total_power`; preserve the documented sign convention and existing conversion to Domoticz conventions. |
 | Battery voltage | `sessy.pack_voltage` is in millivolts, matching the existing unit conversion. |
-| Grid frequency | `grid.frequency` is in millihertz, matching the existing unit conversion. |
-| Grid phase voltage | Map `grid.phase_voltage[0..2]` to phases 1..3 and keep millivolts until the existing conversion. Validate array length before indexing. |
+| Grid frequency and phase voltage | Leave unmapped for now; these belong to the deferred grid structure. |
 | Strategy-overridden flag | `sessy.strategy_overridden`. |
-| Operating state | Translate active v2 operating-state flags into a readable state value. Multiple flags may be active; preserve all applicable state information rather than inventing a v1 enum value. |
-| Detailed state text | No equivalent field is specified in v2. Do not synthesize details; leave this value unavailable for v2 and make sure a prior v1 value cannot be mistaken for current v2 data. |
-| Legacy per-phase current / power | Do not map `solar.pv_current` / `solar.pv_power` directly to legacy phase current / power without confirming identical measurement meaning. V2 describes PV-port measurements, while legacy phase fields describe phase measurements. |
-| Inverter current / power | Available per inverter. Do not sum current across different phases. Per-inverter detail display is a possible later enhancement, not required for initial v2 compatibility. |
+| Operating state | Map no active v2 operating-state flags to `SYSTEM_STATE_RUNNING_SAFE`. If any flags are active, map the general state to `SYSTEM_STATE_OTHER`. |
+| Detailed state text | Show the readable names of all active operating-state flags; show `all ok` when none are active. |
+| Grid, solar, and legacy per-phase measurements | Leave these structures unmapped for now. Do not map v2 grid/PV data to the legacy phase sensors. |
+| Inverter current / power | Leave unmapped for now. Per-inverter detail display is a possible later enhancement, not required for initial v2 compatibility. |
 | Setpoint display | Keep strategy target and applied setpoint distinct. `total_setpoint` may be null; when it is, the strategy target may be represented by the per-inverter strategy setpoints. `actual_setpoint_power` is after limits/overrides and is not interchangeable with the strategy target. Confirm the existing Domoticz sensor's intended meaning before mapping either value. |
 
 Missing or nullable fields should remain unavailable rather than receiving
-misleading zero values. Validate required groups, types, and phase array
-lengths before normalization; malformed v2 data should be surfaced as an API
-response error.
+misleading zero values. Validate required battery, inverter, and operating
+state data before normalization; malformed v2 data should be surfaced as an
+API response error. Grid and solar structures are not required for plugin
+normalization.
 
 ### 3. Keep commands and other endpoints stable
 
@@ -137,8 +150,8 @@ and response-contract problems.
    existing sensor behavior.
 4. Authentication failures, timeouts, 5xx responses, and malformed v2 success
    responses are reported and do not trigger v1 fallback.
-5. V2 state of charge, power signs, voltage, frequency, and strategy override
-   are converted consistently with existing Domoticz units.
+5. V2 state of charge, power signs, and strategy override are converted
+   consistently with existing Domoticz units.
 6. Strategy, total-setpoint, energy, and dynamic-schedule operations retain
    their current routes and behavior.
 7. Test fixtures cover a v1 response and a representative v2 response,

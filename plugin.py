@@ -935,26 +935,19 @@ class SessyBattery(SessyBase):
         return data
 
     def _normalizePowerStatusV2(self, data):
-        """Adapt the Sessy Plus status shape to the fields consumed by the plugin."""
+        """Adapt the Sessy v2 battery status to the fields consumed by the plugin."""
         if not isinstance(data, dict):
             raise exceptions.RequestError(200, "invalid v2 power status response")
         sessy = data.get("sessy")
-        grid = data.get("grid")
-        solar = data.get("solar")
-        if not isinstance(sessy, dict) or not isinstance(grid, dict) or not isinstance(solar, dict):
+        if not isinstance(sessy, dict):
             raise exceptions.RequestError(200, "invalid v2 power status response")
         if "state_of_charge" not in sessy or "total_power" not in sessy:
             raise exceptions.RequestError(200, "v2 power status is missing battery values")
 
         operating_state = sessy.get("operating_state")
         inverters = sessy.get("inverters")
-        phase_voltages = grid.get("phase_voltage")
-        if (
-            not isinstance(operating_state, dict)
-            or not isinstance(inverters, list)
-            or not isinstance(phase_voltages, list)
-        ):
-            raise exceptions.RequestError(200, "v2 power status is missing phase or operating-state data")
+        if not isinstance(operating_state, dict) or not isinstance(inverters, list):
+            raise exceptions.RequestError(200, "v2 power status is missing inverter or operating-state data")
         state_labels = (
             ("error", "Error"),
             ("battery_dead", "Battery dead"),
@@ -965,14 +958,19 @@ class SessyBattery(SessyBase):
             ("standby", "Standby"),
             ("initialising", "Initialising"),
         )
+        if any(
+            not isinstance(operating_state.get(key), bool)
+            for key, _ in state_labels
+        ):
+            raise exceptions.RequestError(200, "v2 power status has invalid operating-state data")
         active_states = [
             label for key, label in state_labels
-            if operating_state.get(key)
+            if operating_state[key]
         ]
         normalized_sessy = {
             "state_of_charge": sessy["state_of_charge"],
             "power": sessy["total_power"],
-            "system_state": active_states[0] if active_states else "Running",
+            "system_state": "SYSTEM_STATE_OTHER" if active_states else "SYSTEM_STATE_RUNNING_SAFE",
             "system_state_details": ", ".join(active_states) if active_states else "all ok",
             "strategy_overridden": sessy.get("strategy_overridden", False),
         }
@@ -990,26 +988,7 @@ class SessyBattery(SessyBase):
         if setpoint is not None:
             normalized_sessy["power_setpoint"] = setpoint
 
-        normalized = {"_api_version": 2, "sessy": normalized_sessy}
-        inverter_currents = {}
-        for inverter in inverters:
-            if not isinstance(inverter, dict):
-                continue
-            phase = inverter.get("phase")
-            current = inverter.get("current")
-            if phase in (1, 2, 3) and current is not None:
-                inverter_currents[phase] = inverter_currents.get(phase, 0) + current
-
-        for phase in (1, 2, 3):
-            phase_data = {}
-            index = phase - 1
-            if isinstance(phase_voltages, list) and index < len(phase_voltages):
-                phase_data["voltage_rms"] = phase_voltages[index]
-            if phase in inverter_currents:
-                phase_data["current_rms"] = inverter_currents[phase]
-            if phase_data:
-                normalized[f"renewable_energy_phase{phase}"] = phase_data
-        return normalized
+        return {"_api_version": 2, "sessy": normalized_sessy}
 
     def setPowerSetpoint(self, setpoint):
         body = {"setpoint":setpoint}

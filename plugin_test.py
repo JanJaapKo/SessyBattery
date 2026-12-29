@@ -73,7 +73,7 @@ def test_update_power_strategy_handles_no_batteries(monkeypatch):
     assert errors
 
 
-def test_sessy_plus_status_uses_v2_and_normalizes_phase_data(monkeypatch):
+def test_sessy_status_uses_v2_without_mapping_grid_or_solar_data(monkeypatch):
     battery = plugin.SessyBattery({
         "name": "Plus",
         "ip": "192.0.2.1",
@@ -86,15 +86,22 @@ def test_sessy_plus_status_uses_v2_and_normalizes_phase_data(monkeypatch):
             "state_of_charge": 63.5,
             "total_power": 1200,
             "total_setpoint": None,
-            "operating_state": {"standby": False, "error": False},
+            "operating_state": {
+                "initialising": False,
+                "error": False,
+                "standby": False,
+                "empty": False,
+                "full": False,
+                "grid_directives_active": False,
+                "battery_recovery": False,
+                "battery_dead": False,
+            },
             "strategy_overridden": False,
             "inverters": [
-                {"phase": 1, "current": 4200, "strategy_setpoint_power": 600},
-                {"phase": 1, "current": 4100, "strategy_setpoint_power": 700},
+                {"strategy_setpoint_power": 600},
+                {"strategy_setpoint_power": 700},
             ],
         },
-        "grid": {"phase_voltage": [229000, 230000, 231000]},
-        "solar": {"pv_power": [0, 0, 0], "pv_current": [0, 0, 0]},
     }
 
     def get_data(api):
@@ -110,11 +117,63 @@ def test_sessy_plus_status_uses_v2_and_normalizes_phase_data(monkeypatch):
     assert status["sessy"]["state_of_charge"] == 63.5
     assert status["sessy"]["power"] == 1200
     assert status["sessy"]["power_setpoint"] == 1300
-    assert status["renewable_energy_phase1"] == {
-        "voltage_rms": 229000,
-        "current_rms": 8300,
+    assert status["sessy"]["system_state"] == "SYSTEM_STATE_RUNNING_SAFE"
+    assert status["sessy"]["system_state_details"] == "all ok"
+    assert "renewable_energy_phase1" not in status
+
+
+def test_v2_active_operating_states_use_other_state_and_details(monkeypatch):
+    battery = plugin.SessyBattery({
+        "name": "Sessy",
+        "ip": "192.0.2.4",
+        "user": "user",
+        "pwd": "password",
+    })
+    operating_state = {
+        "initialising": False,
+        "error": True,
+        "standby": False,
+        "empty": True,
+        "full": False,
+        "grid_directives_active": False,
+        "battery_recovery": False,
+        "battery_dead": False,
     }
-    assert status["renewable_energy_phase2"]["voltage_rms"] == 230000
+    v2_status = {
+        "sessy": {
+            "state_of_charge": 40,
+            "total_power": 0,
+            "operating_state": operating_state,
+            "inverters": [],
+        },
+    }
+    monkeypatch.setattr(battery, "GetDataFromDevice", lambda api: v2_status)
+
+    status = battery.getPowerStatus()
+
+    assert status["sessy"]["system_state"] == "SYSTEM_STATE_OTHER"
+    assert status["sessy"]["system_state_details"] == "Error, Battery empty"
+
+
+def test_v2_invalid_operating_state_flags_are_rejected(monkeypatch):
+    battery = plugin.SessyBattery({
+        "name": "Sessy",
+        "ip": "192.0.2.5",
+        "user": "user",
+        "pwd": "password",
+    })
+    v2_status = {
+        "sessy": {
+            "state_of_charge": 40,
+            "total_power": 0,
+            "operating_state": {"error": "false"},
+            "inverters": [],
+        },
+    }
+    monkeypatch.setattr(battery, "GetDataFromDevice", lambda api: v2_status)
+
+    with pytest.raises(plugin.exceptions.RequestError, match="invalid operating-state data"):
+        battery.getPowerStatus()
 
 
 def test_legacy_battery_falls_back_to_v1_status(monkeypatch):
